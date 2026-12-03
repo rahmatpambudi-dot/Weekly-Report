@@ -43,9 +43,9 @@ LOCAL_MAP = {
 }
 
 
-def fetch(url):
+def fetch(url, use_local=True):
     for repo_path, local_dir in LOCAL_MAP.items():
-        if repo_path in url:
+        if use_local and repo_path in url:
             local = os.path.join(SOURCES_DIR, local_dir, url.split(repo_path, 1)[1])
             if os.path.isfile(local):
                 print(f"  [local] {local}")
@@ -103,6 +103,21 @@ def extract_const(content, name):
     raise ValueError(f"Unbalanced brackets for {name}")
 
 
+def load_checked(url, parse, label):
+    """Load a source and parse it. If the freshly rebuilt LOCAL copy parses to empty
+    (a Sheets read that 'succeeded' but returned nothing, e.g. 2026-12-03 SILK RAW = []),
+    fall back to the published file on GitHub instead of crashing or publishing blanks."""
+    content = fetch(url)
+    data = parse(content)
+    if not data:
+        print(f"::warning::{label}: hasil rebuild lokal kosong, pakai versi yang sudah publish di GitHub")
+        content = fetch(url, use_local=False)
+        data = parse(content)
+        if not data:
+            raise SystemExit(f"::error::{label}: data kosong di rebuild lokal DAN versi publish")
+    return content, data
+
+
 def extract_js_object_literal(raw):
     """Convert a JS object literal with single-quoted keys/values into valid JSON."""
     fixed = re.sub(r"'([^']*)'", r'"\1"', raw)
@@ -119,7 +134,8 @@ def safe_float(v):
 
 def main():
     print("Fetching Productivity data...")
-    prod = json.loads(fetch(PROD_JSON_URL))
+    _, prod = load_checked(PROD_JSON_URL, lambda c: (lambda d: d if d.get("monthly") else None)(json.loads(c)),
+                           "Productivity data_monthly.json")
     PROD_DATA = {"timestamp": prod["timestamp"], "monthly": prod["monthly"]}
     print(f"  PROD_DATA: {PROD_DATA['timestamp']}, {len(PROD_DATA['monthly'])} rows")
 
@@ -134,7 +150,8 @@ def main():
     td_agg = defaultdict(lambda: {"doCustomer": 0.0, "storeCbm": 0.0, "tripCustomer": 0,
                                    "tripStore": 0, "tripSatelite": 0, "tripHub": 0})
     for site_key, url in PROD_RAW_SITE_URLS.items():
-        site_raw = json.loads(fetch(url))
+        _, site_raw = load_checked(url, lambda c: (lambda d: d if d.get("rows") else None)(json.loads(c)),
+                                   f"Productivity data_{site_key}.json")
         site_map = site_raw["maps"]["site"]
         td_map = site_raw["maps"]["td"]
         for r in site_raw["rows"]:
@@ -173,8 +190,8 @@ def main():
     print(f"  merged Demand/Trip breakdown into {merged}/{len(PROD_DATA['monthly'])} monthly rows")
 
     print("Fetching Insentif data...")
-    ins_html = fetch(INSENTIF_HTML_URL)
-    all_mpp_raw = json.loads(extract_const(ins_html, "ALL_MPP"))
+    ins_html, all_mpp_raw = load_checked(INSENTIF_HTML_URL, lambda c: json.loads(extract_const(c, "ALL_MPP")),
+                                         "Insentif ALL_MPP")
     ins_month_keys = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
     INS_DATA = []
     for r in all_mpp_raw:
@@ -204,8 +221,8 @@ def main():
     print(f"  DAILY_INS_DATA: {len(DAILY_INS_DATA)} rows")
 
     print("Fetching Fleet data...")
-    fleet_html = fetch(FLEET_HTML_URL)
-    raw = json.loads(extract_const(fleet_html, "RAW"))
+    fleet_html, raw = load_checked(FLEET_HTML_URL, lambda c: json.loads(extract_const(c, "RAW")),
+                                   "SILK RAW (fleet internal)")
     # RAW columns: [site,area,jalur,ci,ce,armada,del_type,del_date,do,cbm,lt_ow,ujp,mpp,sewa,kap,owner]
     # RAW = trips fulfilled by internal (company-owned) fleet.
     ext_agg = json.loads(extract_const(fleet_html, "EXT_AGG"))
