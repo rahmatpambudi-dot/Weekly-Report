@@ -241,6 +241,110 @@ function renderProductivity(){
   renderProdInsight(cur, prev);
 }
 
+// ===== SDC Timur & Barat (from data_SDC_*.json in the Productivity repo) =====
+// Same formulas as sdcAggW() in dashboard_ndc_rdc.html. Kept out of the NDC-RDC averages.
+const SDC_SRC = typeof SDC_DATA !== 'undefined' ? SDC_DATA : {};
+const SDC_NAME = {TIMUR:'SDC Timur', BARAT:'SDC Barat'};
+const sdcSiteLabel = k => k==='PANGKALPINANG' ? 'Pangkal Pinang' : k[0] + k.slice(1).toLowerCase();
+const DAY_MS = 86400000;
+Object.values(SDC_SRC).forEach(D => {
+  D.t0 = Date.parse(D.date0+'T00:00:00Z');
+  D.day = D.sites.map(() => ({}));
+  D.daily.forEach(r => { const o = {}; D.keys.forEach((k,i) => o[k] = r[i+2]); D.day[r[0]][r[1]] = o; });
+});
+const sdcIdx = (D, d) => Math.round(((typeof d==='string' ? Date.parse(d+'T00:00:00Z') : d.getTime()) - D.t0)/DAY_MS);
+const sdcDate = (D, i) => new Date(D.t0 + i*DAY_MS);
+
+// wins = [[site, from, to], ...] in day indexes; the window may differ per site
+function sdcAgg(D, wins){
+  const z = {mpD:0, mpN:0, unit:0};
+  D.keys.forEach(k => z[k] = 0);
+  const mp0 = sdcIdx(D, D.mpp_start);
+  wins.forEach(([s,a,b]) => {
+    const m = D.sites[s]; if(!m.last) return;
+    const e = Math.min(b, sdcIdx(D, m.last)), st = m.start ? sdcIdx(D, m.start) : Infinity;
+    for(let i=Math.max(a,0); i<=e; i++){
+      const o = D.day[s][i];
+      if(o) D.keys.forEach(k => z[k] += o[k]);
+      if(i>=mp0 && i>=st){ if(o) z.mpN += o.mp; if(sdcDate(D,i).getUTCDay()!==0) z.mpD += m.roster; }
+    }
+  });
+  const q = (x,y,m=1) => y>0 ? x/y*m : null;
+  return { any:z.has>0, ti:z.ti, te:z.te, trip:z.ti+z.te, ext:q(z.te,z.ti+z.te,100), DO:z.dc+z.ds+z.do,
+    ritase:q(z.rit,z.util), utl:q(z.util,z.asset-z.na,100), avl:q(z.asset-z.na,z.asset,100), olf:q(z.ol,z.oc,100),
+    otf:q(z.sh,z.sh+z.sm,100), h1:q(z.hk,z.hn,100), doTrip:q(z.cd,z.ct), mpp:q(z.mpN,z.mpD,100) };
+}
+
+function renderSDC(){
+  const grid = document.getElementById('sdcGrid'), tbody = document.querySelector('#sdcTable tbody');
+  const regs = Object.keys(SDC_NAME).filter(k => SDC_SRC[k]);
+  const f = (v,d=1,u='') => v==null ? '—' : fmtNum(v,d)+u;
+  grid.innerHTML = ''; tbody.innerHTML = '';
+  const nocin = [], late = [], ins = [];
+  const [pf] = prevPeriod(state.from, state.to);
+
+  Object.keys(SDC_NAME).forEach(reg => {
+    const D = SDC_SRC[reg];
+    const a = D ? sdcIdx(D, state.from) : 0, b = D ? Math.min(sdcIdx(D, state.to), D.days-1) : -1;
+    const idx = D ? D.sites.map((_,i)=>i) : [];
+    const cur = D && b>=0 ? sdcAgg(D, idx.map(s=>[s,a,b])) : {any:false};
+    if(!cur.any){
+      grid.innerHTML += `<div class="route-card"><div class="route-head">${SDC_NAME[reg]}</div><div class="empty">Tidak ada data pada periode ini${D ? ' (data mulai '+D.date0+')' : ''}</div></div>`;
+      return;
+    }
+    // Comparison = same dates last month; a site whose data is late is cut at the same day in both.
+    // No comparison when last month's range starts before this region's data does.
+    const pa = sdcIdx(D, pf);
+    const pw = s => {
+      const m = D.sites[s]; if(!m.last) return [s,0,-1];
+      const e = Math.min(b, sdcIdx(D, m.last)); if(e<a) return [s,0,-1];
+      const ed = sdcDate(D,e), y = ed.getUTCFullYear(), mo = ed.getUTCMonth();
+      const lastDay = new Date(Date.UTC(y,mo+1,0)).getUTCDate(), prevLast = new Date(Date.UTC(y,mo,0)).getUTCDate();
+      const day = ed.getUTCDate()===lastDay ? prevLast : Math.min(ed.getUTCDate(), prevLast);
+      return [s, pa, sdcIdx(D, new Date(Date.UTC(y,mo-1,day)))];
+    };
+    const prev = pa>=0 ? sdcAgg(D, idx.map(pw)) : {any:false};
+    const M = [
+      ['Ritase','ritase',2,'',1], ['Utilisasi','utl',1,'%',1], ['Availability','avl',1,'%',1], ['OLF Store','olf',1,'%',1],
+      ['On Time Fulfillment','otf',1,'%',1], ['Loading H-1','h1',1,'%',1], ['DO / Trip','doTrip',1,'',1], ['MPP Jalan','mpp',1,'%',1],
+      ['Total DO','DO',0,'',0], ['Trip Internal','ti',0,'',0], ['Trip External','te',0,'',0], ['% External','ext',1,'%',0],
+    ];
+    const body = M.map(([l,k,d,u,good]) => {
+      let dl = '';
+      if(prev.any && prev[k]!=null && cur[k]!=null){
+        const vol = ['DO','ti','te'].includes(k), x = vol ? pctChange(cur[k],prev[k]) : cur[k]-prev[k];
+        const dd = vol ? 1 : d, flat = Math.abs(x) < 0.5/Math.pow(10,dd);
+        const cls = flat ? 'flat' : !good ? 'gray' : x>0 ? 'up' : 'down';
+        dl = `<div class="rd ${cls}">${flat?'':x>0?'▲ ':'▼ '}${fmtNum(Math.abs(x),dd)}${vol?'%':u?' pt':''} vs periode lalu</div>`;
+      }
+      return `<div class="rm"><div class="rl">${l}</div><div class="rv">${f(cur[k],d,u)}</div>${dl}</div>`;
+    }).join('');
+    const rows = idx.map(s => ({s, m:D.sites[s], z:sdcAgg(D, [[s,a,b]])})).filter(r => r.z.any);
+    grid.innerHTML += `<div class="route-card"><div class="route-head">${SDC_NAME[reg]} <span style="font-weight:500;font-size:11px;opacity:.75;">· ${rows.length} site</span></div><div class="sdc-body">${body}</div></div>`;
+
+    const lastDay = toISO(sdcDate(D,b)), lo = toISO(state.from).slice(0,7), hi = lastDay.slice(0,7);
+    const tr = (n,z,last,cls) => `<tr${cls?` class="${cls}"`:''}><td style="font-weight:700;">${n}</td>` +
+      [f(z.ti,0),f(z.te,0),f(z.ext,0,'%'),f(z.DO,0),f(z.ritase,2),f(z.utl,1,'%'),f(z.avl,1,'%'),f(z.olf,1,'%'),f(z.otf,1,'%'),f(z.h1,0,'%'),f(z.doTrip,1),f(z.mpp,0,'%'),last]
+        .map(v=>`<td class="mono">${v}</td>`).join('') + '</tr>';
+    const short = iso => +iso.slice(8)+' '+MONTH_SHORT[iso.slice(5,7)];
+    tbody.innerHTML += tr(SDC_NAME[reg], cur, '', 'grp') + rows.map(r => {
+      const isLate = r.m.last < lastDay;
+      if(isLate) late.push(sdcSiteLabel(r.m.key)+' ('+short(r.m.last)+')');
+      if((r.m.nocin||[]).some(m => m>=lo && m<=hi)) nocin.push(sdcSiteLabel(r.m.key));
+      return tr(sdcSiteLabel(r.m.key), r.z, `<span${isLate?' style="color:var(--red);font-weight:700;"':''}>${short(r.m.last)}</span>`);
+    }).join('');
+    const u = rows.filter(r=>r.z.utl!=null).sort((x,y)=>x.z.utl-y.z.utl), e = rows.slice().sort((x,y)=>y.z.ext-x.z.ext)[0];
+    if(u.length>1) ins.push(`<b>${SDC_NAME[reg]}:</b> utilisasi terendah ${sdcSiteLabel(u[0].m.key)} (${f(u[0].z.utl,1,'%')}), tertinggi ${sdcSiteLabel(u[u.length-1].m.key)} (${f(u[u.length-1].z.utl,1,'%')}). Porsi trip external terbesar ${sdcSiteLabel(e.m.key)} (${f(e.z.ext,0,'%')}).`);
+  });
+
+  if(!tbody.innerHTML) tbody.innerHTML = '<tr><td colspan="14" class="empty">Tidak ada data SDC pada periode ini</td></tr>';
+  document.getElementById('sdcNote').textContent = regs.length ? 'terpisah dari angka NDC-RDC · update ' + SDC_SRC[regs[0]].timestamp : 'data SDC belum tersedia';
+  if(late.length) ins.push('Data belum sampai tanggal akhir: ' + late.join(', ') + '.');
+  if(nocin.length) ins.push('On Time dan Loading H-1 tidak dihitung untuk bulan yang Check In-nya kosong: ' + nocin.join(', ') + '.');
+  ins.push('Hari Minggu ikut dihitung di SDC, jadi jangan dibandingkan langsung dengan NDC-RDC. Avl dan MPP dihitung dari LC, bukan kehadiran aktual.');
+  document.getElementById('sdcInsight').innerHTML = '<b>Insight SDC:</b><ul>' + ins.map(x=>`<li>${x}</li>`).join('') + '</ul>';
+}
+
 // Target OLF perusahaan
 const OLF_TARGET = 85;
 
@@ -564,42 +668,45 @@ function renderFleet(){
   if(isFullMonth(state.from, state.to)){
     costTag.textContent = MONTH_SHORT[fromISO.slice(5,7)] + ' ' + fromISO.slice(0,4);
     const costRows = FLEET_COST_DATA.filter(r => r.date >= fromISO && r.date <= toISOs);
-    const bySiteCost = {};
+    // Same definition as SILK: saving only counts trips that have an external benchmark rate.
+    // Scope = SILK's SAVING_SCOPE areas per site; All Area = every area that has a rate.
+    const K = ['trips','costInt','costExt','tripsA','costIntA','tripsS','costIntS','costExtS'];
+    const zero = () => Object.fromEntries(K.map(k => [k,0]));
+    const bySiteCost = {}, tot = zero();
     costRows.forEach(r => {
-      if(!bySiteCost[r.site]) bySiteCost[r.site] = {trips:0, costInt:0, costExt:0};
-      bySiteCost[r.site].trips += r.trips;
-      bySiteCost[r.site].costInt += r.costInt;
-      bySiteCost[r.site].costExt += r.costExt;
+      const o = bySiteCost[r.site] || (bySiteCost[r.site] = zero());
+      K.forEach(k => { o[k] += r[k]||0; tot[k] += r[k]||0; });
     });
-    const totalCI = costRows.reduce((a,r)=>a+r.costInt,0);
-    const totalCE = costRows.reduce((a,r)=>a+r.costExt,0);
-    const saving = totalCE - totalCI;
-    const savingPct = totalCE ? (saving/totalCE*100) : 0;
+    const savS = v => v.costExtS - v.costIntS, savA = v => v.costExt - v.costIntA;
+    const savCls = v => v>=0 ? 'var(--green)' : 'var(--red)';
+    const savSub = (sv, ext) => ext ? `${Math.abs(sv/ext*100).toFixed(1)}% lebih ${sv>=0?'hemat':'mahal'} vs eksternal` : 'tidak ada tarif eksternal';
+    const savCard = (lbl, sv, ext, trips) => `<div class="kpi" style="box-shadow:none;background:${sv>=0?'var(--gbg)':'var(--rbg)'};">
+        <div class="lbl">${lbl}</div>
+        <div class="val" style="color:${savCls(sv)};">${fmtRpJt(sv)}</div>
+        <div class="sub">${savSub(sv, ext)} · ${fmtNum(trips)} trip</div>
+      </div>`;
 
-    let html = `<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin-bottom:16px;">
+    let html = `<div class="kpi-row" style="margin-bottom:16px;">
       <div class="kpi" style="box-shadow:none;">
-        <div class="lbl">Cost Internal</div><div class="val">${fmtRpJt(totalCI)}</div>
+        <div class="lbl">Cost Internal</div><div class="val">${fmtRpJt(tot.costInt)}</div><div class="sub">semua ${fmtNum(tot.trips)} trip</div>
       </div>
       <div class="kpi" style="box-shadow:none;">
-        <div class="lbl">Cost Eksternal (jika full via LK)</div><div class="val">${fmtRpJt(totalCE)}</div>
+        <div class="lbl">Cost Eksternal (scope)</div><div class="val">${fmtRpJt(tot.costExtS)}</div><div class="sub">vs internal ${fmtRpJt(tot.costIntS)}</div>
       </div>
-      <div class="kpi" style="box-shadow:none;background:${saving>=0?'var(--gbg)':'var(--rbg)'};">
-        <div class="lbl">Saving Fleet Internal</div>
-        <div class="val" style="color:${saving>=0?'var(--green)':'var(--red)'};">${fmtRpJt(saving)}</div>
-        <div class="sub">${savingPct.toFixed(1)}% lebih hemat vs eksternal</div>
-      </div>
+      ${savCard('Saving Scope', savS(tot), tot.costExtS, tot.tripsS)}
+      ${savCard('Saving All Area', savA(tot), tot.costExt, tot.tripsA)}
     </div>
-    <table class="dt"><thead><tr><th>Site / BU</th><th>Trip</th><th>Cost Internal</th><th>Cost Eksternal</th><th>Saving</th></tr></thead><tbody>`;
-    Object.keys(bySiteCost).sort((a,b)=>bySiteCost[b].costInt-bySiteCost[a].costInt).forEach(s => {
-      const v = bySiteCost[s];
-      const sv = v.costExt - v.costInt;
-      html += `<tr><td style="font-weight:700;">${s}</td>
+    <div style="overflow-x:auto;"><table class="dt"><thead><tr><th>Site / BU</th><th>Trip</th><th>Trip Scope</th><th>Cost Int Scope</th><th>Cost Ext Scope</th><th>Saving Scope</th><th>Saving All Area</th></tr></thead><tbody>`;
+    const costRow = (name, v, bold) => `<tr${bold?' style="background:var(--bg);font-weight:800;"':''}><td style="font-weight:700;">${name}</td>
         <td class="mono">${fmtNum(v.trips)}</td>
-        <td class="mono">${fmtRp(v.costInt)}</td>
-        <td class="mono">${fmtRp(v.costExt)}</td>
-        <td class="mono" style="color:${sv>=0?'var(--green)':'var(--red)'};font-weight:700;">${fmtRp(sv)}</td></tr>`;
-    });
-    html += '</tbody></table>';
+        <td class="mono">${fmtNum(v.tripsS)}</td>
+        <td class="mono">${v.tripsS ? fmtRp(v.costIntS) : '—'}</td>
+        <td class="mono">${v.tripsS ? fmtRp(v.costExtS) : '—'}</td>
+        <td class="mono" style="color:${savCls(savS(v))};font-weight:700;">${v.tripsS ? fmtRp(savS(v)) : '—'}</td>
+        <td class="mono" style="color:${savCls(savA(v))};">${v.tripsA ? fmtRp(savA(v)) : '—'}</td></tr>`;
+    Object.keys(bySiteCost).sort((a,b)=>savS(bySiteCost[b])-savS(bySiteCost[a])).forEach(s => { html += costRow(s, bySiteCost[s]); });
+    html += costRow('Total', tot, true) + `</tbody></table></div>
+      <div style="font-size:11px;color:var(--t3);margin-top:10px;">Rumus sama dengan SILK: hanya trip yang punya tarif eksternal. Scope: Jababeka &amp; Cikupa = Jawa Barat + Lampung (IND = Jawa Barat), Sidoarjo = Jawa Timur, Tamora = Sumatera Utara, Tallo = Sulawesi Selatan.</div>`;
     costBody.innerHTML = html;
     costPanel.style.display = '';
   } else {
@@ -669,7 +776,7 @@ function renderAreaContrib(){
       <svg viewBox="0 0 100 100" style="width:100%;max-width:140px;margin:0 auto;display:block;">
         <circle cx="50" cy="50" r="40" fill="none" stroke="#e3e8f2" stroke-width="20"/>
         <circle cx="50" cy="50" r="40" fill="none" stroke="${col}" stroke-width="20"
-          stroke-dasharray="${(pct/100*251.2).toFixed(1)} 251.2" stroke-dashoffset="62.8" transform="rotate(-90 50 50)"/>
+          stroke-dasharray="${(pct/100*251.2).toFixed(1)} 251.2" transform="rotate(-90 50 50)"/>
       </svg>
       <div style="font-size:11px;color:var(--t3);margin-top:8px;">Internal: ${fmtNum(a.internal)} · Eksternal: ${fmtNum(a.external)}</div>
     `;
@@ -949,6 +1056,7 @@ function renderInsUjpTrend(){
 function render(){
   renderOverview();
   renderProductivity();
+  renderSDC();
   renderEfficiency();
   renderTrend();
   renderFleet();
