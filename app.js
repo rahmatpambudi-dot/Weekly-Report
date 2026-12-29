@@ -661,13 +661,15 @@ function renderFleet(){
     });
   }
 
-  // ---- Cost panel: only shown for an exact full-month range ----
+  // ---- Cost & saving panel: shown for any range; partial months are labelled as running ----
   const costPanel = document.getElementById('costPanel');
   const costTag = document.getElementById('costTag');
   const costBody = document.getElementById('costBody');
-  if(isFullMonth(state.from, state.to)){
-    costTag.textContent = MONTH_SHORT[fromISO.slice(5,7)] + ' ' + fromISO.slice(0,4);
-    const costRows = FLEET_COST_DATA.filter(r => r.date >= fromISO && r.date <= toISOs);
+  const costRows = FLEET_COST_DATA.filter(r => r.date >= fromISO && r.date <= toISOs);
+  costPanel.querySelector('h3').textContent = 'Cost & Saving Fleet Internal';
+  if(costRows.length){
+    const fullMonth = isFullMonth(state.from, state.to);
+    costTag.textContent = fullMonth ? MONTH_SHORT[fromISO.slice(5,7)] + ' ' + fromISO.slice(0,4) : fromISO + ' → ' + toISOs;
     // Same definition as SILK: saving only counts trips that have an external benchmark rate.
     // Scope = SILK's SAVING_SCOPE areas per site; All Area = every area that has a rate.
     const K = ['trips','costInt','costExt','tripsA','costIntA','tripsS','costIntS','costExtS'];
@@ -706,12 +708,12 @@ function renderFleet(){
         <td class="mono" style="color:${savCls(savA(v))};">${v.tripsA ? fmtRp(savA(v)) : '—'}</td></tr>`;
     Object.keys(bySiteCost).sort((a,b)=>savS(bySiteCost[b])-savS(bySiteCost[a])).forEach(s => { html += costRow(s, bySiteCost[s]); });
     html += costRow('Total', tot, true) + `</tbody></table></div>
-      <div style="font-size:11px;color:var(--t3);margin-top:10px;">Rumus sama dengan SILK: hanya trip yang punya tarif eksternal. Scope: Jababeka &amp; Cikupa = Jawa Barat + Lampung (IND = Jawa Barat), Sidoarjo = Jawa Timur, Tamora = Sumatera Utara, Tallo = Sulawesi Selatan.</div>`;
+      <div style="font-size:11px;color:var(--t3);margin-top:10px;">Rumus sama dengan SILK: hanya trip yang punya tarif eksternal. Scope: Jababeka &amp; Cikupa = Jawa Barat + Lampung (IND = Jawa Barat), Sidoarjo = Jawa Timur, Tamora = Sumatera Utara, Tallo = Sulawesi Selatan.${fullMonth ? '' : ' Bulan berjalan masih bisa berubah mengikuti update cost di sheet.'}</div>`;
     costBody.innerHTML = html;
     costPanel.style.display = '';
   } else {
-    costTag.textContent = 'perlu 1 bulan penuh';
-    costBody.innerHTML = `<div class="empty">Data cost hanya ditampilkan kalau rentang tanggal yang dipilih pas satu bulan penuh (misal 1–31 Juli). Rentang saat ini: ${fromISO} → ${toISOs}.</div>`;
+    costTag.textContent = '—';
+    costBody.innerHTML = '<div class="empty">Tidak ada data cost pada periode ini.</div>';
   }
 
   // insight
