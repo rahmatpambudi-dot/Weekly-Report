@@ -26,6 +26,15 @@ PROD_RAW_SITE_URLS = {
     "TAMORA":   "https://raw.githubusercontent.com/rahmatpambudi-dot/Productivity/main/data_TAMORA.json",
 }
 
+# SDC Timur & Barat: separate daily files published by the Productivity dashboard
+# (scripts/sdc_timur.py there). Kept separate from NDC/RDC numbers, same as the source.
+SDC_URLS = {
+    "TIMUR": "https://raw.githubusercontent.com/rahmatpambudi-dot/Productivity/main/data_SDC_TIMUR.json",
+    "BARAT": "https://raw.githubusercontent.com/rahmatpambudi-dot/Productivity/main/data_SDC_BARAT.json",
+}
+# Fields of the source's daily rows that the Weekly Report uses.
+SDC_KEYS = ["ti", "te", "dc", "ds", "do", "sh", "sm", "ct", "cd", "cp", "ol", "oc", "mp", "hn", "hk"]
+
 KEEP_INSENTIF_SITES = {"JBBK", "CKP", "SDA"}
 MONTH_SHORT_ID = {'01': 'Jan', '02': 'Feb', '03': 'Mar', '04': 'Apr', '05': 'Mei', '06': 'Jun',
                   '07': 'Jul', '08': 'Agu', '09': 'Sep', '10': 'Okt', '11': 'Nov', '12': 'Des'}
@@ -132,6 +141,47 @@ def safe_float(v):
         return 0.0
 
 
+def build_sdc(region, url):
+    """Compact one SDC region file: per site per day, the source's daily fields plus the fleet
+    status counted from the per-nopol strings ('.'=not in fleet, N=NA, I=idle, digit=trips that day).
+    Plate numbers are not embedded."""
+    _, d = load_checked(url, lambda c: (lambda j: j if j.get("daily") and j.get("sites") else None)(json.loads(c)),
+                        f"Productivity data_SDC_{region}.json")
+    idx = {k: i + 2 for i, k in enumerate(d["keys"])}
+    days = defaultdict(lambda: [0] * (len(SDC_KEYS) + 5))
+    for r in d["daily"]:
+        row = days[(r[0], r[1])]
+        for i, k in enumerate(SDC_KEYS):
+            row[i] = r[idx[k]]
+        row[-1] = 1  # has LC data that day
+    n = len(SDC_KEYS)
+    for f in d["fleet"]:
+        for i, c in enumerate(f["d"]):
+            if c == '.':
+                continue
+            row = days[(f["s"], i)]
+            row[n] += 1                      # asset
+            if c == 'N':
+                row[n + 1] += 1              # na
+            elif c != 'I':
+                row[n + 2] += 1              # util
+                row[n + 3] += int(c)         # rit
+    return {
+        "timestamp": d["timestamp"], "date0": d["date0"], "days": d["days"], "mpp_start": d["mpp_start"],
+        "sites": [{k: x.get(k) for k in ("key", "start", "last", "roster", "nocin")} for x in d["sites"]],
+        "keys": SDC_KEYS + ["asset", "na", "util", "rit", "has"],
+        "daily": [[k[0], k[1]] + v for k, v in sorted(days.items())],
+    }
+
+
+# Mirrors SAVING_SCOPE / isScopeRow() in the SILK dashboard. Read from SILK itself in main(),
+# so a scope change there is followed automatically.
+def is_scope_row(r, scope):
+    areas = scope.get(r[0]) or []
+    # Lampung is a jalur (r[2]); its area is 'Sumatera Bagian Selatan'
+    return ('Lampung' in areas and r[2] == 'Lampung') or r[1] in areas
+
+
 def main():
     print("Fetching Productivity data...")
     _, prod = load_checked(PROD_JSON_URL, lambda c: (lambda d: d if d.get("monthly") else None)(json.loads(c)),
@@ -189,6 +239,16 @@ def main():
             row["tripCustomer"] = row["tripStore"] = row["tripSatelite"] = row["tripHub"] = 0
     print(f"  merged Demand/Trip breakdown into {merged}/{len(PROD_DATA['monthly'])} monthly rows")
 
+    print("Fetching SDC data...")
+    SDC_DATA = {}
+    for region, url in SDC_URLS.items():
+        # An SDC problem must not block the NDC/RDC update.
+        try:
+            SDC_DATA[region] = build_sdc(region, url)
+            print(f"  SDC {region}: {len(SDC_DATA[region]['sites'])} site, {len(SDC_DATA[region]['daily'])} site-hari")
+        except (Exception, SystemExit) as e:
+            print(f"::warning::SDC {region} gagal dibaca, bagian SDC {region} kosong: {e}")
+
     print("Fetching Insentif data...")
     ins_html, all_mpp_raw = load_checked(INSENTIF_HTML_URL, lambda c: json.loads(extract_const(c, "ALL_MPP")),
                                          "Insentif ALL_MPP")
@@ -230,22 +290,37 @@ def main():
     # EXT_AGG = trips fulfilled by external (rented) fleet, already aggregated per site/date/area.
 
     fleet_agg = defaultdict(lambda: [0, 0.0])
-    cost_agg = defaultdict(lambda: [0, 0.0, 0.0])
+    # Saving follows SILK's calcKpi(): apple-to-apple, so Cost Int only counts trips that have an
+    # external benchmark rate (ce). "S" = saving scope areas, "A" = all areas with a benchmark.
+    saving_scope = extract_js_object_literal(extract_const(fleet_html, "SAVING_SCOPE"))
+    if not isinstance(saving_scope, dict) or not saving_scope:
+        raise SystemExit("::error::SAVING_SCOPE SILK tidak terbaca")
+    # [trips, ci, tripsA, ciA, ceA, tripsS, ciS, ceS]
+    cost_agg = defaultdict(lambda: [0, 0.0, 0, 0.0, 0.0, 0, 0.0, 0.0])
     for r in raw:
         site, date, cbm, ci, ce = r[0], r[7], r[9] or 0, r[3] or 0, r[4] or 0
         key = (site, date)
         fleet_agg[key][0] += 1
         fleet_agg[key][1] += cbm
-        cost_agg[key][0] += 1
-        cost_agg[key][1] += ci
-        cost_agg[key][2] += ce
+        ca = cost_agg[key]
+        ca[0] += 1
+        ca[1] += ci
+        if ce:
+            ca[2] += 1
+            ca[3] += ci
+            ca[4] += ce
+            if is_scope_row(r, saving_scope):
+                ca[5] += 1
+                ca[6] += ci
+                ca[7] += ce
 
     FLEET_DATA = sorted(
         [{"site": k[0], "date": k[1], "trips": v[0], "cbm": round(v[1], 1)} for k, v in fleet_agg.items()],
         key=lambda x: (x["site"], x["date"])
     )
     FLEET_COST_DATA = sorted(
-        [{"site": k[0], "date": k[1], "trips": v[0], "costInt": round(v[1]), "costExt": round(v[2])}
+        [{"site": k[0], "date": k[1], "trips": v[0], "costInt": round(v[1]), "costExt": round(v[4]),
+          "tripsA": v[2], "costIntA": round(v[3]), "tripsS": v[5], "costIntS": round(v[6]), "costExtS": round(v[7])}
          for k, v in cost_agg.items()],
         key=lambda x: (x["site"], x["date"])
     )
@@ -330,6 +405,7 @@ def main():
         "const EXT_FLEET_DATA = " + json.dumps(EXT_FLEET_DATA, separators=(', ', ': ')) + ";",
         "const FLEET_COST_DATA = " + json.dumps(FLEET_COST_DATA, separators=(', ', ': ')) + ";",
         "const SUPPORT_LK_DATA = " + json.dumps(SUPPORT_LK_DATA, separators=(', ', ': ')) + ";",
+        "const SDC_DATA = " + json.dumps(SDC_DATA, separators=(',', ':')) + ";",
     ]
 
     with open("data_embed.js", "w") as f:
