@@ -307,9 +307,21 @@ body.export-mode .main{margin-left:0;}
 @media screen and (max-width:860px) and (min-width:640px){
   .route-grid{grid-template-columns:repeat(2,1fr);}
 }
+/* ConnectOne hub button */
+#connectone-back{position:fixed;bottom:16px;left:16px;z-index:99999;display:flex;align-items:center;gap:8px;background:#1e2d4a;color:#fff;text-decoration:none;font-family:'Plus Jakarta Sans',sans-serif;font-size:12px;font-weight:500;padding:8px 14px;border-radius:8px;box-shadow:0 2px 12px rgba(0,0,0,.2);border:1px solid rgba(255,255,255,.1);transition:background .2s,transform .2s;}
+#connectone-back:hover{background:#2a3f6a;transform:translateX(-2px);}
+#connectone-back svg{width:14px;height:14px;flex-shrink:0;}
+.s-foot{padding-bottom:64px;}
+@media print{#connectone-back{display:none !important;}}
+body.export-mode #connectone-back{display:none;}
 </style>
 </head>
 <body>
+
+<a id="connectone-back" class="no-print no-export" href="https://rahmatpambudi-dot.github.io/connectone/" title="Kembali ke ConnectOne Hub">
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
+  ConnectOne
+</a>
 
 <div class="sidebar-overlay no-print" id="sidebarOverlay"></div>
 <div class="sidebar no-print" id="sidebar">
