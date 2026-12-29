@@ -307,6 +307,13 @@ body.export-mode .main{margin-left:0;}
 @media screen and (max-width:860px) and (min-width:640px){
   .route-grid{grid-template-columns:repeat(2,1fr);}
 }
+/* SDC section */
+.sdc-grid{display:grid;grid-template-columns:1fr 1fr;gap:16px;}
+.sdc-body{padding:14px;display:grid;grid-template-columns:repeat(4,1fr);gap:14px 12px;}
+.sdc-body .rm{margin:0;}
+#sdcTable tr.grp td{background:var(--bg);font-weight:800;color:var(--navy);}
+@media screen and (max-width:860px){.sdc-grid{grid-template-columns:1fr;gap:10px;}.sdc-body{grid-template-columns:repeat(2,1fr);}#sdcTable{font-size:10.5px;min-width:860px;}}
+@media print{.panel:has(> #areaContribGrid){page-break-inside:avoid;}.sdc-grid{gap:8px;}.sdc-body{padding:6px 7px;gap:4px 6px;}#sdcTable{font-size:7px;}#sdcTable th,#sdcTable td{padding:3px;}#sdcTable th{font-size:6px;letter-spacing:0;}}
 /* ConnectOne hub button */
 #connectone-back{position:fixed;bottom:16px;left:16px;z-index:99999;display:flex;align-items:center;gap:8px;background:#1e2d4a;color:#fff;text-decoration:none;font-family:'Plus Jakarta Sans',sans-serif;font-size:12px;font-weight:500;padding:8px 14px;border-radius:8px;box-shadow:0 2px 12px rgba(0,0,0,.2);border:1px solid rgba(255,255,255,.1);transition:background .2s,transform .2s;}
 #connectone-back:hover{background:#2a3f6a;transform:translateX(-2px);}
@@ -333,6 +340,7 @@ body.export-mode #connectone-back{display:none;}
   <div class="s-nav">
     <div class="s-item active" data-scroll="sec-overview"><span class="s-dot"></span>Overview</div>
     <div class="s-item" data-scroll="sec-prod"><span class="s-dot"></span>Productivity per Jalur</div>
+    <div class="s-item" data-scroll="sec-sdc"><span class="s-dot"></span>Productivity SDC</div>
     <div class="s-item" data-scroll="sec-eff"><span class="s-dot"></span>Efisiensi MoM/YoY</div>
     <div class="s-item" data-scroll="sec-trend"><span class="s-dot"></span>Trend Insentif</div>
     <div class="s-item" data-scroll="sec-fleet"><span class="s-dot"></span>Support Fleet LK</div>
@@ -411,6 +419,24 @@ body.export-mode #connectone-back{display:none;}
         </div>
         <div class="pb notes-grid" id="notesGrid"></div>
       </div>
+    </div>
+
+    <div class="section" id="sec-sdc">
+      <div class="sec-head">
+        <div class="sec-title">Productivity SDC — Timur &amp; Barat</div>
+        <div class="sec-note" id="sdcNote"></div>
+      </div>
+      <div class="sdc-grid" id="sdcGrid"></div>
+      <div class="panel" style="margin-top:16px;">
+        <div class="ph"><h3>Performa per Site SDC</h3><span class="tag">7 hari operasional</span></div>
+        <div class="pb" style="padding:0;overflow-x:auto;">
+          <table class="dt" id="sdcTable">
+            <thead><tr><th>Site</th><th>Trip Int</th><th>Trip Ext</th><th>% Ext</th><th>DO</th><th>Ritase</th><th>Utl</th><th>Avl</th><th>OLF Store</th><th>On Time</th><th>Loading H-1</th><th>DO/Trip</th><th>MPP Jalan</th><th>Data s/d</th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+      <div class="insight-box blue" id="sdcInsight"></div>
     </div>
 
     <div class="section" id="sec-eff">
